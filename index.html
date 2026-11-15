@@ -412,7 +412,7 @@ function tone(freq, dur=1.2, vol=.25, type="triangle", when=0){
 }
 const mfreq = m=>440*Math.pow(2,(m-69)/12);
 function playMidi(m){
-  if(typeof A!=="undefined" && A && A.mode==="hall") return MODES.hall.voice(mfreq(m),.5,.32);   // samma klang som musiken
+  if(typeof A!=="undefined" && A && MODES[A.mode].voice) return MODES[A.mode].voice(mfreq(m),.5,.32);   // lägets egen klang, samma som musiken
   tone(mfreq(m),1.4,.22);
 }
 function sndGood(){ [0,4,7].forEach((s,k)=>tone(mfreq(84+s),.35,.12,"sine",k*.07)); }
@@ -619,10 +619,13 @@ function nextNote(){
 /* Tidsgräns per not (nivå 5) */
 function startTimer(){
   const tok={}; G.tok=tok; const ms=G.tl*1000; G.deadline=performance.now()+ms;
-  const bar=$("timeBar");
+  const bar=$("timeBar"); let prev=performance.now();
   const loop=()=>{
     if(!G || G.tok!==tok || G.busy) return;
-    const left=G.deadline-performance.now(), f=Math.max(0,left/ms);
+    const now=performance.now();
+    if(now-prev>250) G.deadline+=now-prev;          // appen var dold – klockan står still under tiden
+    prev=now;
+    const left=G.deadline-now, f=Math.max(0,left/ms);
     bar.style.width=(f*100)+"%";
     bar.style.background = f>.5?"#22c55e":f>.25?"#facc15":"#ef4444";
     if(left<=0) return timeUp();
@@ -641,7 +644,7 @@ function timeUp(){
   say(`Tiden tog slut! Det var ett ${SV[G.cur.note.i]} – nästa!`);
   G.idx++;
   $("progBar").style.width = (G.idx/G.total*100)+"%";
-  setTimeout(()=>{ if(G) (G.idx>=G.total ? finish() : nextNote()); }, 1600);
+  const g=G; setTimeout(()=>{ if(G===g) (G.idx>=G.total ? finish() : nextNote()); }, 1600);
 }
 function isRight(m){
   const t=midi(G.cur.note);
@@ -673,7 +676,7 @@ function answer(m){
     st.classList.remove("hot"); void st.offsetWidth; if(G.streak>=2) st.classList.add("hot");
     G.idx++;
     $("progBar").style.width = (G.idx/G.total*100)+"%";
-    setTimeout(()=>{ if(G) (G.idx>=G.total ? finish() : nextNote()); }, 900);
+    const g=G; setTimeout(()=>{ if(G===g) (G.idx>=G.total ? finish() : nextNote()); }, 900);
   } else {
     G.mistakes++; G.noteMiss++; G.streak=0; if(G.noteMiss===1) adaptTime(1.12);
     $("streak").innerHTML="&nbsp;";
@@ -793,11 +796,11 @@ function startBoss(lv){
   document.fonts && document.fonts.load(`40px "Noto Music"`).then(()=>B && drawBoss());
 }
 $("bossGo").onclick=()=>{
-  if(!B) return; actx();
+  if(!B || B.running) return; actx();
   $("bossIntro").style.display="none";
   B.running=true; B.last=performance.now();
   bossSay(pick(B.boss.taunt));
-  requestAnimationFrame(bossLoop);
+  const b=B; requestAnimationFrame(t=>bossLoop(t,b));
 };
 function resizeArena(){
   const r=cv.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
@@ -820,11 +823,11 @@ function updateBossHud(){
 let sayT=null;
 function bossSay(t){ const e=$("bossSays"); e.textContent=`${B.boss.emoji} ${t}`; e.classList.add("show"); clearTimeout(sayT); sayT=setTimeout(()=>e.classList.remove("show"),2200); }
 
-function bossLoop(ts){
-  if(!B || !B.running) return;
-  const dt=Math.min(.05,(ts-B.last)/1000); B.last=ts;
+function bossLoop(ts, b=B){
+  if(!B || B!==b || !B.running) return;           // bara en loop per fajt
+  const dt=Math.max(0,Math.min(.05,(ts-B.last)/1000)); B.last=ts;
   bossUpdate(dt); drawBoss();
-  requestAnimationFrame(bossLoop);
+  requestAnimationFrame(t=>bossLoop(t,b));
 }
 function bossX(){ return B.W/2 + Math.sin(B.bphase)*(B.W/2-70); }
 function bossUpdate(dt){
@@ -1055,7 +1058,8 @@ function drawBossChar(){
 }
 
 /* Ritning */
-function drawCard(c, g=cx){
+function drawCard(c, g){
+  if(!(g instanceof CanvasRenderingContext2D)) g=cx;   // tål forEach(drawCard), där andra argumentet är ett index
   const w=100,h=86,x=c.x-w/2,y=c.y-h/2, sp=8, bot=y+60;
   g.save(); g.textAlign="left"; g.textBaseline="alphabetic";
   g.shadowColor="rgba(0,0,0,.18)"; g.shadowBlur=8; g.shadowOffsetY=4;
@@ -1078,10 +1082,8 @@ function drawCard(c, g=cx){
 function drawBoss(){
   if(!B) return;
   const W=B.W,H=B.H; cx.clearRect(0,0,W,H);
-  cx.globalAlpha=1; cx.fillStyle="#000";
-  cx.textAlign="center"; cx.textBaseline="middle";
+  cx.globalAlpha=1;
   // kort (ritas före bossen så att bossen syns överst)
-  cx.textAlign="left"; cx.textBaseline="alphabetic";
   B.cards.forEach(c=>drawCard(c));
   // boss
   cx.textAlign="center"; cx.textBaseline="middle"; cx.fillStyle="#000";
@@ -1161,11 +1163,11 @@ function startArcade(lv){
   document.fonts && document.fonts.load(`40px "Noto Music"`).then(()=>A && drawArc());
 }
 $("arcGo").onclick=()=>{
-  if(!A) return; actx();
+  if(!A || A.running) return; actx();
   $("arcIntro").style.display="none";
   resizeArc();
   A.running=true; A.last=performance.now();
-  requestAnimationFrame(arcLoop);
+  const a=A; requestAnimationFrame(t=>arcLoop(t,a));
 };
 $("arcQuit").onclick=()=>{ if(A) A.running=false; A=null; renderMap(); show("map"); };
 function resizeArc(){
@@ -1176,8 +1178,8 @@ function resizeArc(){
 }
 window.addEventListener("resize",()=>{ if(A && $("arcade").classList.contains("active")){ resizeArc(); drawArc(); } });
 
-function arcLoop(ts){
-  if(!A || !A.running) return;
+function arcLoop(ts, a=A){
+  if(!A || A!==a || !A.running) return;           // bara en loop per omgång
   const dt=Math.max(0,Math.min(.05,(ts-A.last)/1000)); A.last=ts; A.t+=dt;
   A.shake=Math.max(0,A.shake-dt);
   MODES[A.mode].update(dt);
@@ -1186,7 +1188,7 @@ function arcLoop(ts){
   for(const f of A.fx){ f.t+=dt; f.y-=40*dt; }
   A.fx=A.fx.filter(f=>f.t<1.4);
   drawArc();
-  requestAnimationFrame(arcLoop);
+  requestAnimationFrame(t=>arcLoop(t,a));
 }
 const arcProg = ()=>A.resolved/A.goal;
 const arcLive = ()=>A.items.filter(i=>i.live);
@@ -1214,7 +1216,7 @@ function arcHud(){
 }
 const MAZE_CATCHES = 3;   // så många gånger får Tore ta ugglan
 let arcSayT=null;
-function arcSay(t){ if(A && (A.mode==="mozart"||A.mode==="elise"||A.mode==="hall")){ A.msay=t; A.msayT=3.2; return; } const e=$("arcSays"); e.textContent=t; e.classList.add("show"); clearTimeout(arcSayT); arcSayT=setTimeout(()=>e.classList.remove("show"),2000); }
+function arcSay(t){ if(A && MODES[A.mode].say){ MODES[A.mode].say(t); return; } const e=$("arcSays"); e.textContent=t; e.classList.add("show"); clearTimeout(arcSayT); arcSayT=setTimeout(()=>e.classList.remove("show"),2000); }
 function arcAnswer(m){
   if(!A.running || A.over) return;
   if(![0,2,4,5,7,9,11].includes(m%12)){ arcSay("Psst! Alla noter här är vita tangenter 😉"); return; }
@@ -1242,8 +1244,9 @@ function arcAnswer(m){
   }
 }
 // noten hann undan
-function arcMiss(it, txt){
-  it.live=false; A.resolved++; A.missed++; A.mistakes++; A.streak=0;
+// counted=false när felklicken redan räknats (tre försök slut) – annars blir en not flera misstag
+function arcMiss(it, txt, counted=true){
+  it.live=false; A.resolved++; A.missed++; if(counted) A.mistakes++; A.streak=0;
   A.fx.push({x:it.x, y:it.y, t:0, txt:`Det var ett ${SV[it.note.i]}`, col:A.dark?"#fca5a5":"#dc2626"});
   sndBad(); arcHud(); arcSay(txt);
   const k=keyEls[it.m]; if(k){ k.classList.add("glow"); setTimeout(()=>k.classList.remove("glow"),1300); }
@@ -1339,7 +1342,7 @@ hall:{
     this.layout();
     this.say("BRUMM! Välkommen till Bergakungens sal! Jag dansar – men ibland glömmer jag stegen…");
   },
-  say(t){ A.msay=t; A.msayT=3.6; },
+  autoText:nm=>`Brumm… nu kom jag på det – det var ett ${nm}!`,
   bpm(){ const f=Math.max(0,Math.min(1,A.mt/HALL.beats)); return 100+50*Math.pow(f,1.3); },   // Grieg: allt fortare
   layout(){
     const W=A.W,H=A.H;
@@ -1351,30 +1354,14 @@ hall:{
   },
   progress(){ return Math.max(0,A.mt)/HALL.beats; },
   ny(e){ return A.bBot-(e[2]-18)*A.SP/2; },
-  nextBlank(){ for(const k of A.blanks){ if(!A.blankSet.get(k).done) return k; } return -1; },
+  // say, nextBlank, resume och wrong delas med Mozart-läget (se BLANK_FLOW nedan)
   pause(k){
     A.paused=true; A.tries=0; A.mood="think"; A.moodT=0;
     const e=HALL.ev[k];
     A.items=[{clef:"bass", note:fromDia(e[2]), m:e[1], live:true, x:A.playX, y:this.ny(e), urg:0, k}];
     this.say(pick(["Hmm… vilken not kommer nu? 🤔","Brumm… jag har glömt steget!","Vilken not var det nu igen?","Hjälp mig, annars blir Bergakungen arg! 👑"]));
   },
-  resume(auto){
-    const it=A.items[0]; if(!it) return;
-    const b=A.blankSet.get(it.k); b.done=true; b.auto=!!auto;
-    if(auto) playMidi(it.m);
-    A.items=[]; A.paused=false; A.mood=auto?"frustrated":"happy"; A.moodT=auto?1.9:2.0;
-  },
   hit(it){ this.say(pick(["BRUMMELI-BRUMM! Precis! 🎶","Ja! Nu dansar vi vidare!","Hö hö, rätt not!","Snyggt! Trollen jublar! 🙌"])); this.resume(false); },
-  wrong(){
-    if(!A.paused) return;
-    A.tries++;
-    if(A.tries>=3){
-      const it=A.items[0], nm=SV[it.note.i];
-      arcMiss(it, "");
-      this.say(`Brumm… nu kom jag på det – det var ett ${nm}!`);
-      this.resume(true);
-    } else { this.say(`${A.msay} (${3-A.tries} försök kvar)`); A.mood="wrong"; A.moodT=1.2; }
-  },
   play(e){
     const spb=60/this.bpm(), dur=Math.max(.2, Math.min(e[5],.5)*spb*.85 + (e[5]>1?e[5]*spb*.5:0));
     this.voice(mfreq(e[1]), dur, e[6]===1 ? .32 : .2);
@@ -1495,21 +1482,7 @@ hall:{
     // Brumm och hans pratbubbla
     const u=Math.min(1.5,A.mozH/80);
     this.brumm(46*u, A.mozH*.55, u);
-    if(A.msay){
-      const bx=92*u, by=8, bw=W-bx-12;
-      ax.font=`700 ${Math.round(Math.max(13,15*u))}px 'Baloo 2', system-ui`;
-      const words=A.msay.split(" "), lines=[]; let cur="";
-      for(const w of words){ const tst=cur?cur+" "+w:w; if(ax.measureText(tst).width>bw-20 && cur){ lines.push(cur); cur=w; } else cur=tst; }
-      if(cur) lines.push(cur);
-      const lh=Math.max(15,17*u), bh=lines.length*lh+14;
-      ax.globalAlpha=Math.min(1,A.msayT*2+(A.paused?1:0));
-      ax.fillStyle="#fff"; ax.strokeStyle="#a78bfa"; ax.lineWidth=2;
-      ax.beginPath(); ax.roundRect ? ax.roundRect(bx,by,bw,bh,12) : ax.rect(bx,by,bw,bh); ax.fill(); ax.stroke();
-      ax.beginPath(); ax.moveTo(bx,by+16); ax.lineTo(bx-9,by+22); ax.lineTo(bx,by+26); ax.fill();
-      ax.fillStyle="#1e1b4b"; ax.textAlign="left"; ax.textBaseline="top";
-      lines.forEach((l,i)=>ax.fillText(l,bx+10,by+7+i*lh));
-      ax.globalAlpha=1;
-    }
+    speechBubble(92*u, W-92*u-12, u, "#a78bfa");
   }
 },
 /* ---- Hjälp Mozart: Rondo alla turca (K. 331, sats 3), takt 1–24 med repriser ---- */
@@ -1545,7 +1518,7 @@ mozart:{
     this.layout();
     this.say(A.pc.t.start);
   },
-  say(t){ A.msay=t; A.msayT=3.6; },
+  autoText:nm=>A.pc.t.auto(nm),
   layout(){
     const W=A.W,H=A.H;
     A.mozH=Math.min(130,Math.max(80,H*.22));
@@ -1556,33 +1529,15 @@ mozart:{
   },
   progress(){ return Math.max(0,A.mt)/A.pc.data.beats; },
   ny(e){ const d=e[2], st=e.length>7?e[7]:e[4]; return st===1 ? A.tBot-(d-30)*A.SP/2 : A.bBot-(d-18)*A.SP/2; },
-  nextBlank(){ for(const k of A.blanks){ if(!A.blankSet.get(k).done) return k; } return -1; },
   pause(k){
     A.paused=true; A.tries=0; A.mood="think"; A.moodT=0;
     const e=A.pc.data.ev[k], d=e[2];
     A.items=[{clef:(e.length>7?e[7]:e[4])?"treble":"bass", note:fromDia(d), m:e[1], live:true, x:A.playX, y:this.ny(e), urg:0, k}];
     this.say(pick(A.pc.t.pause));
   },
-  resume(auto){
-    const it=A.items[0]; if(!it) return;
-    const b=A.blankSet.get(it.k); b.done=true; b.auto=!!auto;
-    if(auto) playMidi(it.m);
-    A.items=[]; A.paused=false; A.mood=auto?"frustrated":"happy"; A.moodT=auto?1.9:2.2;
-    // A.ptr står kvar på slagets första not: resten av det som klingar samtidigt spelas direkt (den ifyllda noten hoppas över)
-  },
   hit(it){
     this.say(pick(A.pc.t.hit));
     this.resume(false);
-  },
-  wrong(){
-    if(!A.paused) return;
-    A.tries++;
-    if(A.tries>=3){
-      const it=A.items[0], nm=SV[it.note.i];
-      arcMiss(it, "");
-      this.say(A.pc.t.auto(nm));
-      this.resume(true);
-    } else { this.say(`${A.msay} (${3-A.tries} försök kvar)`); A.mood="wrong"; A.moodT=1.3; }     // behåller tipset om oktaven
   },
   play(e){
     const dur=Math.max(.18, e[5]*60/A.pc.bpm*.95);
@@ -1726,7 +1681,7 @@ mozart:{
     const rx=SP*.62, ry=SP*.46;
     ev.forEach((e,k)=>{
       const [t,m,d,acc,h,dur,g]=e; if(g || t<tMin || t>tMax) return;
-      const x=x0(t), y=this.ny(e), bot=h?A.tBot:A.bBot, off=(bot-y)/(SP/2);
+      const x=x0(t), y=this.ny(e), bot=(e.length>7?e[7]:h)?A.tBot:A.bBot, off=(bot-y)/(SP/2);   // notsystemet, inte handen (Für Elise korsar)
       const blank=A.blankSet.get(k);
       // hjälplinjer
       ax.strokeStyle="#1e1b4b"; ax.lineWidth=1.3;
@@ -1766,21 +1721,7 @@ mozart:{
     // Mozart och hans pratbubbla
     const u=Math.min(1.6,A.mozH/82);
     this.mozart(38*u, 36*u, u);
-    if(A.msay){
-      const bx=92*u, by=8, bw=W-bx-10;
-      ax.font=`700 ${Math.round(Math.max(13,15*u))}px 'Baloo 2', system-ui`;
-      const words=A.msay.split(" "), lines=[]; let cur="";
-      for(const w of words){ const tst=cur?cur+" "+w:w; if(ax.measureText(tst).width>bw-20 && cur){ lines.push(cur); cur=w; } else cur=tst; }
-      if(cur) lines.push(cur);
-      const lh=Math.max(15,17*u), bh=lines.length*lh+14;
-      ax.globalAlpha=Math.min(1,A.msayT*2+(A.paused?1:0));
-      ax.fillStyle="#fff"; ax.strokeStyle="#c4b5fd"; ax.lineWidth=2;
-      ax.beginPath(); ax.roundRect ? ax.roundRect(bx,by,bw,bh,12) : ax.rect(bx,by,bw,bh); ax.fill(); ax.stroke();
-      ax.beginPath(); ax.moveTo(bx,by+16); ax.lineTo(bx-9,by+22); ax.lineTo(bx,by+26); ax.fill();
-      ax.fillStyle="#1e1b4b"; ax.textAlign="left"; ax.textBaseline="top";
-      lines.forEach((l,i)=>ax.fillText(l,bx+10,by+7+i*lh));
-      ax.globalAlpha=1;
-    }
+    speechBubble(92*u, W-92*u-10, u, "#c4b5fd");
   }
 },
 /* ---- Motocrosshoppet: spela alla noter så lyckas tricket ---- */
@@ -1858,7 +1799,7 @@ moto:{
     A.ok=ok; A.st="ride"; A.stT=0;
     if(!ok){
       const miss=arcLive(), nf=A.fx.length;
-      for(const it of miss) arcMiss(it, A.forceFail ? "Tre försök – tricket blev inget 😬" : "Oj! Tiden tog slut – tricket blev inget 😬");
+      for(const it of miss) arcMiss(it, A.forceFail ? "Tre försök – tricket blev inget 😬" : "Oj! Tiden tog slut – tricket blev inget 😬", !A.forceFail);
       A.fx.splice(nf);                                                   // en gemensam text i stället för flera på varandra
       A.fx.push({x:A.W/2, y:A.cardY, t:0, txt:`Det var ${miss.map(i=>SV[i.note.i]).join(" och ")}`, col:"#dc2626"});
     }
@@ -2225,6 +2166,10 @@ mice:{
       const depth = type==="hole" ? 0 : type==="box" ? 40*s : 36*s;
       A.holes.push({x:(c+.5)*cw, y:base-depth, base, w:cw, type});
     }
+    // färre hål efter att skärmen vridits? Flytta mössen till lediga hål i stället för att tappa dem
+    for(const it of A.items||[]){ if(it.h<A.holes.length) continue;
+      const free=A.holes.map((_,k)=>k).filter(k=>!A.items.some(i=>i!==it && i.h===k));
+      if(free.length) it.h=free[0]; }
   },
   // gömställen: kakburk, kastrull, låda och mushål
   hideout(ho,s,open){
@@ -2280,7 +2225,7 @@ mice:{
       }
     }
     for(const it of A.items){
-      const ho=A.holes[it.h]; if(!ho){ it.gone=true; continue; }
+      const ho=A.holes[it.h]; if(!ho){ if(it.live) arcMiss(it,"Musen smet! 🐭💨"); it.gone=true; continue; }
       it.age+=dt;
       if(it.state==="up"){
         it.up=Math.min(1,it.up+dt*5); it.urg=it.age/it.stay;
@@ -2466,7 +2411,7 @@ police:{
       if(A.next<=0){
         const it=arcPick(); it.lane=A.lane; it.cx=this.lx(it.lane); it.cy=-A.ch;
         it.tlane=pick(A.lane===1?[0,2]:[1]);   // filen man ska styra till – där sitter noten
-        it.v=(A.py-A.ch+A.ch)/(7.5-3*p); it.col=pick(["#ef4444","#f59e0b","#8b5cf6","#0ea5e9","#ec4899","#64748b"]);
+        it.v=A.py/(7.5-3*p); it.col=pick(["#ef4444","#f59e0b","#8b5cf6","#0ea5e9","#ec4899","#64748b"]);
         A.items.push(it); A.next=.5+Math.random()*.5;
       }
     }
@@ -2478,9 +2423,9 @@ police:{
           it.state="crash"; A.shake=.5; A.slow=1.2;
           burst(A.px, A.py-A.ch/2, 10, ["💥","💨","⭐"], {speed:220,g:200,life:.8}, A.parts);
           it.lane = it.lane===0?1 : it.lane===2?1 : pick([0,2]);      // bilen kör åt sidan
-          arcMiss(it, it.locked ? `Krock! Det var ett ${SV[it.note.i]}.` : pick(["Krock! Bilen kör undan…","Pang! Tjuven drar ifrån!","Oj, en krock! Kör vidare!"]));
+          arcMiss(it, it.locked ? `Krock! Det var ett ${SV[it.note.i]}.` : pick(["Krock! Bilen kör undan…","Pang! Tjuven drar ifrån!","Oj, en krock! Kör vidare!"]), !it.locked);
         }
-      } else it.cy += (it.state==="crash"? 80 : speed*.6)*dt + (it.state==="crash"?0:0);
+      } else it.cy += (it.state==="crash"? 80 : speed*.6)*dt;
       if(!it.live) it.st+=dt;
       if(it.state==="crash" && it.st>1.2) it.cy+=speed*dt;
       if(it.cy>A.H+A.ch*2) it.gone=true;
@@ -2577,19 +2522,62 @@ police:{
   }
 },
 };
+/* Gemensamt för styckena där musiken stannar vid en glömd not (Mozart, Für Elise, Bergakungens sal).
+   Varje läge anger själv autoText(nm) – vad figuren säger när den kommer på noten själv. */
+const BLANK_FLOW = {
+  say(t){ A.msay=t; A.msayT=3.6; },
+  nextBlank(){ for(const k of A.blanks){ if(!A.blankSet.get(k).done) return k; } return -1; },
+  resume(auto){
+    const it=A.items[0]; if(!it) return;
+    const b=A.blankSet.get(it.k); b.done=true; b.auto=!!auto;
+    if(auto) playMidi(it.m);
+    A.items=[]; A.paused=false; A.mood=auto?"frustrated":"happy"; A.moodT=auto?1.9:2.2;
+    // A.ptr står kvar på slagets första not: resten av det som klingar samtidigt spelas direkt (den ifyllda noten hoppas över)
+  },
+  wrong(){
+    if(!A.paused) return;
+    A.tries++;
+    if(A.tries>=3){
+      const it=A.items[0], nm=SV[it.note.i];
+      arcMiss(it, "", false);
+      this.say(this.autoText(nm));
+      this.resume(true);
+    } else { this.say(`${A.msay} (${3-A.tries} försök kvar)`); A.mood="wrong"; A.moodT=1.3; }     // behåller tipset om oktaven
+  },
+};
+Object.assign(MODES.mozart, BLANK_FLOW);
+Object.assign(MODES.hall, BLANK_FLOW);
 MODES.elise = MODES.mozart;
+// pratbubbla bredvid figuren (Mozart, Beethoven, Brumm)
+function speechBubble(bx, bw, u, stroke){
+  if(!A.msay) return;
+  const by=8;
+  ax.font=`700 ${Math.round(Math.max(13,15*u))}px 'Baloo 2', system-ui`;
+  const words=A.msay.split(" "), lines=[]; let cur="";
+  for(const w of words){ const tst=cur?cur+" "+w:w; if(ax.measureText(tst).width>bw-20 && cur){ lines.push(cur); cur=w; } else cur=tst; }
+  if(cur) lines.push(cur);
+  const lh=Math.max(15,17*u), bh=lines.length*lh+14;
+  ax.globalAlpha=Math.min(1,A.msayT*2+(A.paused?1:0));
+  ax.fillStyle="#fff"; ax.strokeStyle=stroke; ax.lineWidth=2;
+  ax.beginPath(); ax.roundRect ? ax.roundRect(bx,by,bw,bh,12) : ax.rect(bx,by,bw,bh); ax.fill(); ax.stroke();
+  ax.beginPath(); ax.moveTo(bx,by+16); ax.lineTo(bx-9,by+22); ax.lineTo(bx,by+26); ax.fill();
+  ax.fillStyle="#1e1b4b"; ax.textAlign="left"; ax.textBaseline="top";
+  lines.forEach((l,i)=>ax.fillText(l,bx+10,by+7+i*lh));
+  ax.globalAlpha=1;
+}
 document.addEventListener("keydown",e=>{
   if(A && $("arcade").classList.contains("active") && (e.key==="Enter"||e.key===" ") && $("arcIntro").style.display!=="none"){ $("arcGo").click(); e.preventDefault(); }
 });
 
 /* ---------- MIDI ---------- */
+const MIDI_TEXT=$("midiState").textContent;
 function initMidi(){
   if(!navigator.requestMIDIAccess) return;
   navigator.requestMIDIAccess().then(acc=>{
     const hook=()=>{ let n=0; acc.inputs.forEach(inp=>{ n++; inp.onmidimessage=ev=>{
       const [st,note,vel]=ev.data; if((st&0xf0)===0x90 && vel>0){ const el=keyEls[note]; if(el){el.classList.add("down");setTimeout(()=>el.classList.remove("down"),150);} answer(note); }
     }; });
-      $("midiState").textContent = n ? `🎹 Piano anslutet! Spela tonerna på ditt riktiga piano.` : $("midiState").textContent;
+      $("midiState").textContent = n ? `🎹 Piano anslutet! Spela tonerna på ditt riktiga piano.` : MIDI_TEXT;
     };
     hook(); acc.onstatechange=hook;
   }).catch(()=>{});
